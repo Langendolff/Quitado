@@ -46,3 +46,6 @@ app.*.map.json
 
 # SDD scratch
 .superpowers/
+
+# build do Gradle gerado pelo flutter build apk
+/android/build/
