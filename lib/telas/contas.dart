@@ -18,7 +18,12 @@ Future<void> pagarContas(BuildContext context, List<Conta> contas, VoidCallback 
   }
   recarregar();
   if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      // com ação, o Flutter deixa o aviso na tela até ser fechado; aqui ele some sozinho
+      persist: false,
+      duration: const Duration(seconds: 5),
       content: Text(contas.length == 1 ? '${contas.single.descricao} paga' : '${contas.length} contas pagas'),
       action: SnackBarAction(
           label: 'Desfazer',
@@ -53,6 +58,19 @@ class ContaItem extends StatelessWidget {
           color: _cor(context, situacao(c, hoje(), diasAviso)) ?? Colors.transparent,
           borderRadius: BorderRadius.circular(2)));
 
+  /// Botão Pagar: cheio quando a conta está atrasada ou perto de vencer, discreto nas outras.
+  static Widget botaoPagar(BuildContext context, Conta c, VoidCallback onPressed) {
+    if (situacao(c, hoje(), diasAviso) != Situacao.normal) {
+      return FilledButton(onPressed: onPressed, child: const Text('Pagar'));
+    }
+    final cs = Theme.of(context).colorScheme;
+    return FilledButton(
+        style: FilledButton.styleFrom(
+            backgroundColor: cs.primaryContainer, foregroundColor: cs.onPrimaryContainer),
+        onPressed: onPressed,
+        child: const Text('Pagar'));
+  }
+
   static Color? _cor(BuildContext context, Situacao s) => switch (s) {
         Situacao.atrasada => Theme.of(context).colorScheme.error,
         Situacao.proxima => Theme.of(context).colorScheme.tertiary,
@@ -67,6 +85,8 @@ class ContaItem extends StatelessWidget {
       _ when v == DateTime(h.year, h.month, h.day + 1) => 'Vence amanhã · ${_ddmm(v)}',
       _ => 'Vence ${_ddmm(v)}',
     };
+    final parcela = separarParcela(conta.descricao).$2;
+    if (parcela != null) return '$txt · parcela $parcela';
     return conta.recorrente ? '$txt · mensal' : txt;
   }
 
@@ -86,7 +106,8 @@ class ContaItem extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(conta.descricao, style: t.titleSmall),
+              Text(separarParcela(conta.descricao).$1,
+                  style: t.titleSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
               const SizedBox(height: 2),
               Text(_quando(s, h),
                   style: t.bodySmall?.copyWith(
@@ -110,6 +131,16 @@ class ContasTela extends StatefulWidget {
 class _ContasTelaState extends State<ContasTela> {
   late Future<List<Conta>> _contas = db.contasEmAberto();
   final _sel = <int>{};
+  final _fab = FabRolagem();
+
+  // Sem escolha salva: mês atual e anteriores abertos, meses futuros recolhidos.
+  final _meses = MesesAbertos('contas_meses', (mes) => !mes.isAfter(DateTime(hoje().year, hoje().month)));
+
+  @override
+  void dispose() {
+    _fab.dispose();
+    super.dispose();
+  }
 
   void _recarregar() => setState(() {
         _sel.clear();
@@ -141,15 +172,31 @@ class _ContasTelaState extends State<ContasTela> {
     return carregando(_contas, (contas) {
       final selecionando = _sel.isNotEmpty;
       final escolhidas = contas.where((c) => _sel.contains(c.id)).toList();
+      final h = hoje();
+      final atrasadas = contas.where((c) => c.vencimento.isBefore(h)).toList();
+      final emDia = porMes(contas.where((c) => !c.vencimento.isBefore(h)), (c) => c.vencimento);
+
+      Widget item(Conta c) => ContaItem(
+            conta: c,
+            leading: selecionando ? _check(context, _sel.contains(c.id)) : ContaItem.faixa(context, c),
+            trailing: selecionando ? null : ContaItem.botaoPagar(context, c, () => _pagar([c])),
+            onTap: selecionando
+                ? () => _alternar(c)
+                : () async {
+                    if (await editarConta(context, c)) _recarregar();
+                  },
+            onLongPress: () => _alternar(c),
+          );
+
       return Scaffold(
         floatingActionButton: selecionando
             ? null
-            : FloatingActionButton(
+            : _fab.botao(FloatingActionButton(
                 tooltip: 'Nova conta',
                 onPressed: () async {
                   if (await editarConta(context)) _recarregar();
                 },
-                child: const Icon(Icons.add)),
+                child: const Icon(Icons.add))),
         bottomNavigationBar: !selecionando
             ? null
             : Padding(
@@ -164,43 +211,41 @@ class _ContasTelaState extends State<ContasTela> {
                   ]),
                 ),
               ),
-        body: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 96), children: [
+        body: _fab.lista(ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 96), children: [
           SizedBox(
-            height: 40,
+            height: 48,
             child: selecionando
                 ? Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                    Text('${_sel.length} selecionada${_sel.length == 1 ? '' : 's'}', style: t.titleMedium),
+                    Text(plural(_sel.length, 'selecionada'), style: t.titleMedium),
                     TextButton(onPressed: () => setState(_sel.clear), child: const Text('Cancelar')),
                   ])
-                : Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
+                : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Text(
                         contas.isEmpty
                             ? 'Nenhuma conta em aberto'
-                            : '${contas.length} em aberto · ${reais(soma(contas.map((c) => c.valor)))}'
-                                '  ·  segure para selecionar',
-                        style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
-                  ),
+                            : '${contas.length} em aberto · ${reais(soma(contas.map((c) => c.valor)))}',
+                        style: t.bodyMedium?.copyWith(color: cs.onSurface, fontWeight: FontWeight.w500)),
+                    if (contas.length > 1)
+                      Text('Segure uma conta para pagar várias de uma vez',
+                          style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                  ]),
           ),
-          const SizedBox(height: 8),
-          if (contas.isNotEmpty)
-            Grupo(children: [
-              for (final c in contas)
-                ContaItem(
-                  conta: c,
-                  leading: selecionando ? _check(context, _sel.contains(c.id)) : ContaItem.faixa(context, c),
-                  trailing: selecionando
-                      ? null
-                      : FilledButton(onPressed: () => _pagar([c]), child: const Text('Pagar')),
-                  onTap: selecionando
-                      ? () => _alternar(c)
-                      : () async {
-                          if (await editarConta(context, c)) _recarregar();
-                        },
-                  onLongPress: () => _alternar(c),
-                ),
-            ]),
-        ]),
+          if (atrasadas.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            CabecalhoMes(
+                titulo: 'Atrasadas', total: soma(atrasadas.map((c) => c.valor)),
+                detalhe: plural(atrasadas.length, 'conta'), cor: cs.error),
+            Grupo(children: [for (final c in atrasadas) item(c)]),
+          ],
+          for (final MapEntry(key: mes, value: doMes) in emDia.entries) ...[
+            const SizedBox(height: 8),
+            MesRecolhivel(
+                titulo: nomeMes(mes), total: soma(doMes.map((c) => c.valor)),
+                detalhe: plural(doMes.length, 'conta'),
+                aberto: _meses.aberto(mes), onTap: () => setState(() => _meses.alternar(mes)),
+                children: [for (final c in doMes) item(c)]),
+          ],
+        ])),
       );
     });
   }
@@ -221,13 +266,21 @@ class _ContaFormState extends State<ContaForm> {
   late DateTime _vencimento = widget.conta?.vencimento ?? hoje();
   late bool _recorrente = widget.conta?.recorrente ?? false;
   int _parcelas = 1;
+  bool _parcelando = false;
   // parcelas alteradas à mão; as outras seguem valor e vencimento do topo
   final _valorParcela = <int, int>{};
   final _dataParcela = <int, DateTime>{};
 
   bool _salvando = false;
 
-  int _valorDe(int i) => _valorParcela[i] ?? lerCentavos(_valor.text) ?? 0;
+  // Conta nova: o valor digitado é o de cada parcela. Conta existente: é o total,
+  // dividido entre as parcelas.
+  int _valorDe(int i) {
+    final alterado = _valorParcela[i];
+    if (alterado != null) return alterado;
+    final v = lerCentavos(_valor.text) ?? 0;
+    return widget.conta == null ? v : dividir(v, _parcelas)[i];
+  }
   DateTime _dataDe(int i) => _dataParcela[i] ?? somarMeses(_vencimento, i);
 
   Future<DateTime?> _escolherData(DateTime inicial) => showDatePicker(
@@ -249,10 +302,19 @@ class _ContaFormState extends State<ContaForm> {
                   descricao: '$descricao (${i + 1}/$_parcelas)', valor: _valorDe(i),
                   vencimento: _dataDe(i), recorrente: false)
           ];
-    for (final c in contas) {
-      final id = await db.salvarConta(c);
-      await Lembretes.cancelar(id);
-      await Lembretes.agendar(c.comId(id), diasAviso);
+    final List<Conta> salvas;
+    try {
+      salvas = widget.conta != null && _parcelas > 1
+          ? await db.parcelar(widget.conta!.id!, contas)
+          : [for (final c in contas) c.comId(await db.salvarConta(c))];
+    } on StateError catch (e) {
+      _salvando = false;
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    for (final c in salvas) {
+      await Lembretes.cancelar(c.id!);
+      await Lembretes.agendar(c, diasAviso);
     }
     if (mounted) Navigator.pop(context, true);
   }
@@ -304,33 +366,51 @@ class _ContaFormState extends State<ContaForm> {
           const SizedBox(height: 12),
           TextFormField(
             controller: _valor,
-            decoration: InputDecoration(labelText: varias ? 'Valor da parcela' : 'Valor', prefixText: 'R\$ '),
+            decoration: InputDecoration(
+                labelText: !varias ? 'Valor' : nova ? 'Valor da parcela' : 'Valor total',
+                prefixText: 'R\$ '),
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             onChanged: varias ? (_) => setState(() {}) : null,
             validator: (v) => lerCentavos(v ?? '') == null ? 'Valor inválido' : null,
           ),
-          if (nova) ...[
-            const SizedBox(height: 12),
-            TextFormField(
-              initialValue: '1',
-              decoration: const InputDecoration(labelText: 'Parcelas'),
-              keyboardType: TextInputType.number,
-              onChanged: (v) {
-                final n = int.tryParse(v.trim());
-                if (n != null && n >= 1 && n <= 360) setState(() => _parcelas = n);
-              },
-              validator: (v) {
-                final n = int.tryParse(v?.trim() ?? '');
-                return n == null || n < 1 || n > 360 ? 'Entre 1 e 360' : null;
-              },
-            ),
+          // Ao editar, o campo de parcelas só aparece depois de tocar em "Parcelar".
+          if (nova || _parcelando) ...[
+          const SizedBox(height: 12),
+          TextFormField(
+            initialValue: '$_parcelas',
+            autofocus: !nova,
+            decoration: InputDecoration(
+                labelText: 'Parcelas',
+                suffixIcon: nova
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close),
+                        tooltip: 'Não parcelar',
+                        onPressed: () => setState(() {
+                              _parcelando = false;
+                              _parcelas = 1;
+                            }))),
+            keyboardType: TextInputType.number,
+            onChanged: (v) {
+              final n = int.tryParse(v.trim());
+              if (n != null && n >= 1 && n <= 360) setState(() => _parcelas = n);
+            },
+            validator: (v) {
+              final n = int.tryParse(v?.trim() ?? '');
+              return n == null || n < 1 || n > 360 ? 'Entre 1 e 360' : null;
+            },
+          ),
           ],
           const SizedBox(height: 12),
           Card(
             child: Column(children: [
               ListTile(
                 title: Text(varias ? '1º vencimento' : 'Vencimento'),
-                trailing: Text(dataBr(_vencimento)),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(dataBr(_vencimento), style: t.titleSmall?.copyWith(fontFeatures: tnum)),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.edit_calendar_outlined, size: 20),
+                ]),
                 onTap: () async {
                   final d = await _escolherData(_vencimento);
                   if (d != null) setState(() => _vencimento = d);
@@ -380,13 +460,33 @@ class _ContaFormState extends State<ContaForm> {
           FilledButton(
               style: botaoGrande,
               onPressed: _salvar,
-              child: Text(varias ? 'Criar $_parcelas parcelas' : 'Salvar')),
-          if (!nova) ...[
+              child: Text(!varias
+                  ? 'Salvar'
+                  : nova
+                      ? 'Criar $_parcelas parcelas'
+                      : 'Dividir em $_parcelas parcelas')),
+          if (!nova && !_parcelando) ...[
             const SizedBox(height: 12),
-            OutlinedButton(
-                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-                onPressed: _pagarParte,
-                child: const Text('Pagar uma parte')),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    onPressed: _pagarParte,
+                    icon: const Icon(Icons.payments_outlined, size: 20),
+                    label: const Text('Pagar uma parte')),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    onPressed: () => setState(() {
+                      _parcelando = true;
+                      _parcelas = 2;
+                    }),
+                    icon: const Icon(Icons.call_split, size: 20),
+                    label: const Text('Parcelar')),
+              ),
+            ]),
           ],
         ]),
       ),

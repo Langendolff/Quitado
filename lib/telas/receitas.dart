@@ -25,19 +25,23 @@ class _ReceitasTelaState extends State<ReceitasTela> {
     if (await editarReceita(context, r)) _recarregar();
   }
 
+  final _fab = FabRolagem();
+
+  @override
+  void dispose() {
+    _fab.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      bottomNavigationBar: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-        child: FilledButton.icon(
-            style: botaoGrande,
-            onPressed: () => _editar(), icon: const Icon(Icons.add), label: const Text('Nova receita')),
-      ),
-      body: carregando(_receitas, (receitas) => ListView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      floatingActionButton: _fab.botao(FloatingActionButton(
+          tooltip: 'Nova receita', onPressed: () => _editar(), child: const Icon(Icons.add))),
+      body: carregando(_receitas, (receitas) => _fab.lista(ListView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 96),
             children: [
               SeletorMes(mes: _mes, onChanged: (m) { _mes = m; _recarregar(); }),
               const SizedBox(height: 8),
@@ -76,7 +80,7 @@ class _ReceitasTelaState extends State<ReceitasTela> {
                     ),
                 ]),
             ],
-          )),
+          ))),
     );
   }
 }

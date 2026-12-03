@@ -16,6 +16,28 @@ void main() {
     expect(proximoVencimento(DateTime(2026, 2, 28)), DateTime(2026, 3, 28));
   });
 
+  test('dividir soma o total e põe o resto nas primeiras', () {
+    expect(dividir(1000, 3), [334, 333, 333]);
+    expect(dividir(120000, 12), List.filled(12, 10000));
+    expect(dividir(5, 1), [5]);
+    expect(soma(dividir(99999, 7)), 99999);
+  });
+
+  test('separarParcela', () {
+    expect(separarParcela('TV (2/10)'), ('TV', '2/10'));
+    expect(separarParcela('Empréstimo Nubank (1/9)'), ('Empréstimo Nubank', '1/9'));
+    expect(separarParcela('Luz'), ('Luz', null));
+    expect(separarParcela('Luz (parcial)'), ('Luz (parcial)', null));
+    expect(chaveMes(DateTime(2026, 3, 9)), '2026-03');
+  });
+
+  test('porMes agrupa mantendo a ordem', () {
+    final a = conta(DateTime(2026, 12, 20)), b = conta(DateTime(2026, 11, 3)), c = conta(DateTime(2026, 12, 1));
+    final g = porMes([a, b, c], (x) => x.vencimento);
+    expect(g.keys, [DateTime(2026, 12), DateTime(2026, 11)]);
+    expect(g[DateTime(2026, 12)], [a, c]);
+  });
+
   test('somarMeses', () {
     expect(somarMeses(DateTime(2026, 1, 31), 1), DateTime(2026, 2, 28));
     expect(somarMeses(DateTime(2026, 1, 31), 2), DateTime(2026, 3, 31)); // não arrasta o dia 28

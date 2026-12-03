@@ -56,6 +56,36 @@ class Db {
       .map(Conta.fromMap)
       .toList();
 
+  /// Todas as contas pagas, da mais recente para a mais antiga (aba Histórico).
+  Future<List<Conta>> contasPagas() async => (await _db.query('contas',
+          where: 'pago_em IS NOT NULL', orderBy: 'pago_em DESC, id DESC'))
+      .map(Conta.fromMap)
+      .toList();
+
+  /// Troca a conta em aberto [id] pelas [parcelas]: a 1ª fica com o id dela, as outras
+  /// são criadas. Retorna as parcelas com id. Falha se a conta já foi paga ou excluída.
+  Future<List<Conta>> parcelar(int id, List<Conta> parcelas) => _db.transaction((t) async {
+        final primeira = parcelas.first.comId(id);
+        final n = await t.update('contas', primeira.toMap(),
+            where: 'id = ? AND pago_em IS NULL', whereArgs: [id]);
+        if (n == 0) throw StateError('Conta não está mais em aberto');
+        return [
+          primeira,
+          for (final p in parcelas.skip(1)) p.comId(await t.insert('contas', p.toMap())),
+        ];
+      });
+
+  /// Totais por mês ("2026-12" → centavos): recebido (receitas) e pago (contas pagas).
+  Future<(Map<String, int>, Map<String, int>)> totaisPorMes() async {
+    Map<String, int> mapa(List<Map<String, Object?>> l) =>
+        {for (final r in l) r['m'] as String: r['s'] as int};
+    return (
+      mapa(await _db.rawQuery('SELECT substr(data, 1, 7) AS m, SUM(valor) AS s FROM receitas GROUP BY m')),
+      mapa(await _db.rawQuery(
+          'SELECT substr(pago_em, 1, 7) AS m, SUM(valor) AS s FROM contas WHERE pago_em IS NOT NULL GROUP BY m')),
+    );
+  }
+
   /// Todas as receitas menos todas as contas pagas.
   Future<int> saldo() async => (await _db.rawQuery('''SELECT
       (SELECT COALESCE(SUM(valor), 0) FROM receitas) -

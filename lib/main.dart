@@ -12,6 +12,7 @@ import 'logica.dart';
 import 'models.dart';
 import 'telas/config.dart';
 import 'telas/contas.dart';
+import 'telas/historico.dart';
 import 'telas/inicio.dart';
 import 'telas/receitas.dart';
 import 'telas/resumo.dart';
@@ -117,7 +118,13 @@ ThemeData tema(Brightness b) {
             fontFamily: 'Inter', fontSize: 12,
             fontWeight: s.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w500,
             color: s.contains(WidgetState.selected) ? cs.onPrimaryContainer : cs.onSurfaceVariant))),
-    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+    // escura nos dois temas: a padrão do tema escuro era clara demais
+    snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: escuro ? const Color(0xFF2A322E) : const Color(0xFF16211C),
+        contentTextStyle: const TextStyle(fontFamily: 'Inter', color: Color(0xFFE8ECE9)),
+        actionTextColor: const Color(0xFF7CC4A4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
   );
 }
 
@@ -159,7 +166,7 @@ class _HomeState extends State<Home> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(const ['Início', 'Contas', 'Receitas', 'Resumo'][_aba]),
+        title: Text(const ['Início', 'Contas', 'Receitas', 'Resumo', 'Histórico'][_aba]),
         actions: [
           IconButton(
             icon: const Icon(Icons.settings_outlined),
@@ -179,7 +186,8 @@ class _HomeState extends State<Home> {
           0 => InicioTela(verContas: () => setState(() => _aba = 1)),
           1 => const ContasTela(),
           2 => const ReceitasTela(),
-          _ => const ResumoTela(),
+          3 => ResumoTela(verHistorico: () => setState(() => _aba = 4)),
+          _ => const HistoricoTela(),
         },
       ),
       bottomNavigationBar: SafeArea(
@@ -196,6 +204,7 @@ class _HomeState extends State<Home> {
                 NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Contas'),
                 NavigationDestination(icon: Icon(Icons.savings_outlined), selectedIcon: Icon(Icons.savings), label: 'Receitas'),
                 NavigationDestination(icon: Icon(Icons.pie_chart_outline), selectedIcon: Icon(Icons.pie_chart), label: 'Resumo'),
+                NavigationDestination(icon: Icon(Icons.history), label: 'Histórico'),
               ],
             ),
           ),

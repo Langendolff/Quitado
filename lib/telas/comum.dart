@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../logica.dart';
+import '../main.dart' show prefs;
 
 const tnum = [FontFeature.tabularFigures()];
 
@@ -45,6 +47,125 @@ class Grupo extends StatelessWidget {
     );
   }
 }
+
+/// "Dezembro 2026 ............ R$ 1.234,56" acima de um grupo de contas.
+/// Com [onTap], vira um botão de recolher/expandir e mostra a seta.
+class CabecalhoMes extends StatelessWidget {
+  final String titulo;
+  final int total;
+  final String? detalhe;
+  final Color? cor;
+  final bool? aberto;
+  final VoidCallback? onTap;
+  const CabecalhoMes(
+      {super.key, required this.titulo, required this.total, this.detalhe, this.cor, this.aberto, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final c = cor ?? cs.onSurfaceVariant;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 10, 4, 10),
+        child: Row(children: [
+          Expanded(
+            child: Text.rich(TextSpan(children: [
+              TextSpan(text: titulo, style: t.titleSmall?.copyWith(color: c)),
+              if (detalhe != null) TextSpan(text: '  ·  $detalhe', style: t.bodySmall?.copyWith(color: c)),
+            ])),
+          ),
+          Text(reais(total), style: t.titleSmall?.copyWith(color: c, fontFeatures: tnum)),
+          if (aberto != null) ...[
+            const SizedBox(width: 4),
+            AnimatedRotation(
+              turns: aberto! ? 0.5 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: Icon(Icons.expand_more, size: 22, color: c),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// Esconde o botão + enquanto a lista rola para baixo e o traz de volta ao subir,
+/// para ele não ficar por cima dos botões das linhas.
+class FabRolagem {
+  final _visivel = ValueNotifier(true);
+
+  Widget lista(Widget child) => NotificationListener<UserScrollNotification>(
+        onNotification: (n) {
+          final m = n.metrics;
+          // lista que não rola, ou parada no topo: o botão sempre aparece
+          _visivel.value = switch (n.direction) {
+            _ when m.maxScrollExtent <= 0 => true,
+            ScrollDirection.reverse => false,
+            ScrollDirection.forward => true,
+            ScrollDirection.idle => _visivel.value || m.pixels <= m.minScrollExtent,
+          };
+          return false;
+        },
+        child: child,
+      );
+
+  Widget botao(Widget fab) => ValueListenableBuilder<bool>(
+        valueListenable: _visivel,
+        builder: (_, v, child) => AnimatedScale(
+            scale: v ? 1 : 0, duration: const Duration(milliseconds: 180), child: child),
+        child: fab,
+      );
+
+  void dispose() => _visivel.dispose();
+}
+
+/// Quais meses de uma lista estão abertos ("2026-12" → aberto), guardado entre sessões
+/// em [chavePrefs]. Mês sem escolha salva segue [padrao].
+class MesesAbertos {
+  final String chavePrefs;
+  final bool Function(DateTime mes) padrao;
+  MesesAbertos(this.chavePrefs, this.padrao);
+
+  late final Map<String, bool> _meses = {
+    for (final s in prefs.getStringList(chavePrefs) ?? const <String>[])
+      s.split('=').first: s.endsWith('=1'),
+  };
+
+  bool aberto(DateTime mes) => _meses[chaveMes(mes)] ?? padrao(mes);
+
+  void alternar(DateTime mes) {
+    _meses[chaveMes(mes)] = !aberto(mes);
+    prefs.setStringList(chavePrefs, [for (final e in _meses.entries) '${e.key}=${e.value ? 1 : 0}']);
+  }
+}
+
+/// Grupo de um mês com cabeçalho que recolhe e expande.
+class MesRecolhivel extends StatelessWidget {
+  final String titulo;
+  final int total;
+  final String detalhe;
+  final bool aberto;
+  final VoidCallback onTap;
+  final List<Widget> children;
+  const MesRecolhivel(
+      {super.key, required this.titulo, required this.total, required this.detalhe,
+      required this.aberto, required this.onTap, required this.children});
+
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        CabecalhoMes(titulo: titulo, total: total, detalhe: detalhe, aberto: aberto, onTap: onTap),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          alignment: Alignment.topCenter,
+          child: aberto ? Grupo(children: children) : const SizedBox(width: double.infinity),
+        ),
+      ]);
+}
+
+String plural(int n, String palavra) => '$n $palavra${n == 1 ? '' : 's'}';
 
 class Vazio extends StatelessWidget {
   final String texto;

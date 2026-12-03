@@ -126,6 +126,43 @@ void main() {
     await databaseFactoryFfi.deleteDatabase(path);
   });
 
+  test('contasPagas traz só as pagas, mais recente primeiro', () async {
+    final a = await nova(), b = await nova();
+    await nova(); // em aberto
+    await db.pagar([a], DateTime(2025, 12, 10));
+    await db.pagar([b], DateTime(2026, 3, 2));
+    expect((await db.contasPagas()).map((c) => c.id), [b.id, a.id]);
+  });
+
+  test('totaisPorMes soma receitas e pagas por mês', () async {
+    await db.salvarReceita(Receita(descricao: 'S', valor: 1000, data: DateTime(2026, 11, 5)));
+    await db.salvarReceita(Receita(descricao: 'S', valor: 500, data: DateTime(2026, 11, 20)));
+    final a = await nova(valor: 300), b = await nova(valor: 200);
+    await nova(valor: 999); // em aberto, não conta
+    await db.pagar([a], DateTime(2026, 11, 3));
+    await db.pagar([b], DateTime(2026, 12, 1));
+    final (recebido, pago) = await db.totaisPorMes();
+    expect(recebido, {'2026-11': 1500});
+    expect(pago, {'2026-11': 300, '2026-12': 200});
+  });
+
+  test('parcelar troca a conta pelas parcelas e mantém o id na 1ª', () async {
+    final c = await nova(valor: 30000, recorrente: true);
+    final parcelas = [
+      for (var i = 0; i < 3; i++)
+        Conta(descricao: 'Luz (${i + 1}/3)', valor: 10000,
+            vencimento: DateTime(2026, 10 + i, 20), recorrente: false)
+    ];
+    final salvas = await db.parcelar(c.id!, parcelas);
+    expect(salvas.first.id, c.id);
+    expect(salvas.map((p) => p.id).toSet(), hasLength(3));
+    final abertas = await db.contasEmAberto();
+    expect(abertas.map((p) => p.descricao), ['Luz (1/3)', 'Luz (2/3)', 'Luz (3/3)']);
+    expect(abertas.every((p) => !p.recorrente), isTrue);
+    await db.pagar([abertas.first], DateTime(2026, 10, 20));
+    expect(() => db.parcelar(c.id!, parcelas), throwsStateError);
+  });
+
   test('migração v2 → v3 mantém os dados', () async {
     final path = '${(await databaseFactoryFfi.getDatabasesPath())}/migracao_v3_test.db';
     await databaseFactoryFfi.deleteDatabase(path);

@@ -15,9 +15,18 @@ class InicioTela extends StatefulWidget {
 }
 
 class _InicioTelaState extends State<InicioTela> {
-  late Future<(int, List<Conta>)> _dados = _carregar();
+  late Future<(int, List<Conta>, Resumo)> _dados = _carregar();
 
-  Future<(int, List<Conta>)> _carregar() async => (await db.saldo(), await db.contasEmAberto());
+  Future<(int, List<Conta>, Resumo)> _carregar() async {
+    final h = hoje();
+    final abertas = await db.contasEmAberto();
+    final fimDoMes = DateTime(h.year, h.month + 1, 0);
+    final mes = resumoMes(h.year, h.month, await db.receitasDoMes(h.year, h.month),
+        await db.pagasDoMes(h.year, h.month), const []);
+    // falta pagar no mês inclui as atrasadas de meses anteriores
+    final falta = soma(abertas.where((c) => !c.vencimento.isAfter(fimDoMes)).map((c) => c.valor));
+    return (await db.saldo(), abertas, Resumo(mes.recebido, mes.pago, falta));
+  }
 
   void _recarregar() => setState(() => _dados = _carregar());
 
@@ -25,19 +34,18 @@ class _InicioTelaState extends State<InicioTela> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     return carregando(_dados, (d) {
-      final (saldo, abertas) = d;
+      final (saldo, abertas, mes) = d;
       final h = hoje();
-      final fimDoMes = DateTime(h.year, h.month + 1, 0);
-      final aPagarMes = soma(abertas.where((c) => !c.vencimento.isAfter(fimDoMes)).map((c) => c.valor));
       final proximas = abertas.where((c) => situacao(c, h, diasAviso) != Situacao.normal).toList();
       return ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
         _CartaoSaldo(
           saldo: saldo,
-          aPagarMes: aPagarMes,
           novaReceita: () async {
             if (await editarReceita(context)) _recarregar();
           },
         ),
+        const SizedBox(height: 12),
+        _CartaoMes(mes: mes),
         const SizedBox(height: 24),
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           Text('Para pagar em breve', style: t.titleMedium),
@@ -51,9 +59,7 @@ class _InicioTelaState extends State<InicioTela> {
               ContaItem(
                 conta: c,
                 leading: ContaItem.faixa(context, c),
-                trailing: FilledButton(
-                    onPressed: () => pagarContas(context, [c], _recarregar),
-                    child: const Text('Pagar')),
+                trailing: ContaItem.botaoPagar(context, c, () => pagarContas(context, [c], _recarregar)),
                 onTap: () async {
                   if (await editarConta(context, c)) _recarregar();
                 },
@@ -64,10 +70,61 @@ class _InicioTelaState extends State<InicioTela> {
   }
 }
 
+/// Mês atual: quanto já foi pago do que vence até o fim do mês.
+class _CartaoMes extends StatelessWidget {
+  final Resumo mes;
+  const _CartaoMes({required this.mes});
+
+  Widget _numero(TextTheme t, Color rotuloCor, String rotulo, int valor, Color? cor) => Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(rotulo, style: t.bodySmall?.copyWith(color: rotuloCor, fontWeight: FontWeight.w500)),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(reais(valor),
+                style: t.titleSmall?.copyWith(color: cor, fontWeight: FontWeight.w700, fontFeatures: tnum)),
+          ),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final total = mes.pago + mes.aPagar;
+    final feito = total == 0 ? 1.0 : mes.pago / total;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text(meses[hoje().month - 1], style: t.titleMedium)),
+            Text(mes.aPagar == 0 ? 'Tudo pago' : '${(feito * 100).floor()}% pago',
+                style: t.bodyMedium?.copyWith(color: cs.primary, fontWeight: FontWeight.w600)),
+          ]),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+                value: feito, minHeight: 8, color: cs.primary, backgroundColor: cs.outlineVariant),
+          ),
+          const SizedBox(height: 16),
+          Row(children: [
+            _numero(t, cs.onSurfaceVariant, 'Recebido', mes.recebido, cs.primary),
+            _numero(t, cs.onSurfaceVariant, 'Pago', mes.pago, null),
+            _numero(t, cs.onSurfaceVariant, 'Falta pagar', mes.aPagar, mes.aPagar > 0 ? cs.error : null),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
 class _CartaoSaldo extends StatelessWidget {
-  final int saldo, aPagarMes;
+  final int saldo;
   final VoidCallback novaReceita;
-  const _CartaoSaldo({required this.saldo, required this.aPagarMes, required this.novaReceita});
+  const _CartaoSaldo({required this.saldo, required this.novaReceita});
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +143,7 @@ class _CartaoSaldo extends StatelessWidget {
         ),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Saldo disponível', style: t.bodyMedium?.copyWith(color: claro, fontWeight: FontWeight.w500)),
+        Text('Saldo acumulado', style: t.bodyMedium?.copyWith(color: claro, fontWeight: FontWeight.w500)),
         const SizedBox(height: 4),
         FittedBox(
           fit: BoxFit.scaleDown,
@@ -99,7 +156,7 @@ class _CartaoSaldo extends StatelessWidget {
         const SizedBox(height: 16),
         Row(children: [
           Expanded(
-            child: Text(aPagarMes == 0 ? 'Nada a pagar este mês' : '${reais(aPagarMes)} a pagar este mês',
+            child: Text('Receitas menos contas pagas,\ndesde o início',
                 style: t.bodySmall?.copyWith(color: claro)),
           ),
           FilledButton.icon(

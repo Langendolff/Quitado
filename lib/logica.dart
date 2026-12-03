@@ -29,6 +29,32 @@ class Resumo {
 
 int soma(Iterable<int> v) => v.fold(0, (a, b) => a + b);
 
+/// Divide [total] em [n] partes inteiras que somam [total]; os centavos que sobram
+/// vão para as primeiras (1000 / 3 → 334, 333, 333).
+List<int> dividir(int total, int n) =>
+    [for (var i = 0; i < n; i++) total ~/ n + (i < total % n ? 1 : 0)];
+
+/// Agrupa por mês (DateTime(ano, mes)), mantendo a ordem em que os meses aparecem.
+Map<DateTime, List<T>> porMes<T>(Iterable<T> itens, DateTime Function(T) data) {
+  final m = <DateTime, List<T>>{};
+  for (final i in itens) {
+    final d = data(i);
+    (m[DateTime(d.year, d.month)] ??= []).add(i);
+  }
+  return m;
+}
+
+String nomeMes(DateTime d) => '${meses[d.month - 1]} ${d.year}';
+
+/// "TV (2/10)" → ("TV", "2/10"); sem parcela no fim → (descricao, null).
+(String, String?) separarParcela(String descricao) {
+  final m = RegExp(r'^(.+) \((\d+/\d+)\)$').firstMatch(descricao);
+  return m == null ? (descricao, null) : (m[1]!, m[2]);
+}
+
+/// Chave "2026-12" usada nos totais por mês do banco.
+String chaveMes(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
+
 Resumo resumoMes(int ano, int mes, List<Receita> receitas, List<Conta> pagas, List<Conta> abertas) {
   bool noMes(DateTime? d) => d != null && d.year == ano && d.month == mes;
   return Resumo(
